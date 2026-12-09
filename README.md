@@ -14,7 +14,7 @@ F8 : position · F9 : disposition · F10 : couleur · F11 : style · Ctrl+Maj+F1
 
 Le mode normal est transparent. `--windowed` ouvre l’aperçu avec cadre.
 
-Capture de l’application réelle sur un fond de démonstration ; aucune partie de jeu n’a été lancée.
+Capture en partie survie sur Minecraft Bedrock.
 
 ## Compiler
 
