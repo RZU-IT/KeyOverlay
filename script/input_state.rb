@@ -14,6 +14,7 @@ class InputState
   def initialize(keys)
     @keys = keys
     @presses = {}
+    @held = {}
     @callbacks = []
     @handles = []
     install(13) do |message, data|
@@ -25,8 +26,7 @@ class InputState
       end
     end
     install(14) do |message, _data|
-      code = {0x201 => 0x01, 0x204 => 0x02}[message]
-      remember(code) if code
+      mouse_event(message)
     end
   end
 
@@ -41,6 +41,19 @@ class InputState
   def recent?(code)
     last = @presses[code]
     last && InputState.now - last < MINIMUM_HIGHLIGHT_MS
+  end
+
+  def mouse_event(message)
+    event = {0x201 => [0x01, true], 0x202 => [0x01, false],
+             0x204 => [0x02, true], 0x205 => [0x02, false]}[message]
+    return unless event
+    code, down = event
+    @held[code] = down
+    remember(code) if down
+  end
+
+  def pressed?(code)
+    @held[code] || !!recent?(code)
   end
 
   def installed?

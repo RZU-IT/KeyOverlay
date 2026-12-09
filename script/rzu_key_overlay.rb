@@ -29,7 +29,8 @@ end
 class KeyOverlay < Gosu::Window
   WIDTH = 270
   HEIGHT = 348
-  VERSION = "0.2.0-dev"
+  DISPLAY_SCALE = 0.65
+  VERSION = "0.2.1-dev"
   CONFIG_KEYS = [0x77, 0x78, 0x79, 0x7A, 0x7B].freeze
   TRACKED_KEYS = ([0x01, 0x02, 0x10, 0x11, 0x20, 0x41, 0x44, 0x51, 0x53, 0x57, 0x5A] + CONFIG_KEYS).freeze
   POSITIONS = %w[top_right top_left bottom_right bottom_left].freeze
@@ -42,7 +43,8 @@ class KeyOverlay < Gosu::Window
 
   def initialize(windowed: false)
     @windowed = windowed
-    super(WIDTH, windowed ? HEIGHT : 276, false, 16.666)
+    scale = windowed ? 1.0 : DISPLAY_SCALE
+    super((WIDTH * scale).round, ((windowed ? HEIGHT : 276) * scale).round, false, 16.666)
     self.caption = "KeyTiles"
     @font = Gosu::Font.new(26, name: "Segoe UI Semibold")
     @small = Gosu::Font.new(14, name: "Segoe UI Semibold")
@@ -80,7 +82,11 @@ class KeyOverlay < Gosu::Window
   def update
     configure_window unless @configured
     TRACKED_KEYS.each do |code|
-      pressed = (Win.GetAsyncKeyState(code) & 0x8000) != 0 || !!@input_state&.recent?(code)
+      pressed = if [0x01, 0x02].include?(code)
+                  !!@input_state&.pressed?(code)
+                else
+                  (Win.GetAsyncKeyState(code) & 0x8000) != 0 || !!@input_state&.recent?(code)
+                end
       if pressed && !@down[code]
         trigger_shortcut(code) if CONFIG_KEYS.include?(code)
       end
@@ -176,6 +182,11 @@ class KeyOverlay < Gosu::Window
   end
 
   def draw
+    scale = @windowed ? 1.0 : DISPLAY_SCALE
+    Gosu.scale(scale) { draw_content }
+  end
+
+  def draw_content
     color, text_color = PALETTES[@config["palette"]]
     Gosu.draw_rect(0, 0, WIDTH, HEIGHT, @windowed ? 0xff101418 : 0xff000000, 0)
     movement = @config["layout"].zero? ? %w[Z Q S D] : %w[W A S D]
