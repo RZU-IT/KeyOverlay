@@ -6,9 +6,9 @@ root = __dir__
 binary_dir = RbConfig::CONFIG.fetch("bindir")
 ocra = File.join(binary_dir, "ocra")
 abort "Install Ocra first: gem install ocra" unless File.file?(ocra)
-output = File.join(root, "dist", "RZU_KeyOverlay.exe")
+output = File.join(root, "dist", "KeyTiles.exe")
 FileUtils.mkdir_p(File.dirname(output))
-arguments = [RbConfig.ruby, ocra, File.join(root, "script", "rzu_key_overlay.rb"),
+arguments = [RbConfig.ruby, ocra, File.join(root, "script", "rzu_key_overlay.rb"), File.join(root, "script", "images", "app_icon.ico"),
              "--windows", "--add-all-core", "--gem-full=gosu", "--icon",
              File.join(root, "script", "images", "app_icon.ico")]
 Dir.glob(File.join(binary_dir, "ruby_builtin_dlls", "*.dll")).sort.each do |library|

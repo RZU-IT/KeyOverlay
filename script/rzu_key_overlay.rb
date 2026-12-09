@@ -4,33 +4,46 @@ require "gosu"
 require "fiddle/import"
 require "json"
 require "fileutils"
+require_relative "input_state"
 
 exit if defined?(Ocra)
 
 module Win
   extend Fiddle::Importer
-  dlload "user32.dll"
+  dlload "user32.dll", "dwmapi.dll", "kernel32.dll"
   extern "short GetAsyncKeyState(int)"
-  extern "void* FindWindowW(void*, void*)"
+  extern "void* FindWindowExW(void*, void*, void*, void*)"
+  extern "unsigned long GetWindowThreadProcessId(void*, void*)"
+  extern "unsigned long GetCurrentProcessId()"
   extern "int SetWindowPos(void*, void*, int, int, int, int, unsigned int)"
   extern "long GetWindowLongW(void*, int)"
   extern "long SetWindowLongW(void*, int, long)"
   extern "int SetLayeredWindowAttributes(void*, unsigned long, unsigned char, unsigned long)"
   extern "int GetSystemMetrics(int)"
+  extern "int GetWindowRect(void*, void*)"
+  extern "void* LoadImageW(void*, void*, unsigned int, int, int, unsigned int)"
+  extern "long long SendMessageW(void*, unsigned int, unsigned long long, long long)"
+  extern "long DwmSetWindowAttribute(void*, unsigned int, void*, unsigned int)"
 end
 
 class KeyOverlay < Gosu::Window
   WIDTH = 270
   HEIGHT = 348
-  CONFIG_KEYS = [0x77, 0x78, 0x79, 0x7A, 0x1B].freeze
+  VERSION = "0.2.0-dev"
+  CONFIG_KEYS = [0x77, 0x78, 0x79, 0x7A, 0x7B].freeze
+  TRACKED_KEYS = ([0x01, 0x02, 0x10, 0x11, 0x20, 0x41, 0x44, 0x51, 0x53, 0x57, 0x5A] + CONFIG_KEYS).freeze
   POSITIONS = %w[top_right top_left bottom_right bottom_left].freeze
-  PALETTES = [[0xff20c997, 0xffeafff8], [0xffef4444, 0xffffeeee], [0xff3b82f6, 0xffeff6ff], [0xfff59e0b, 0xfffffbeb], [0xffa855f7, 0xfffaf5ff]].freeze
-  STYLES = %w[solid outline glow].freeze
+  PALETTES = [[0xff63d8b5, 0xff102018], [0xff75b7ff, 0xff101b26], [0xffefb78b, 0xff26180f], [0xffc7b1f1, 0xff1a1424], [0xffeaf0f5, 0xff101820]].freeze
+  STYLES = %w[solid outline underline].freeze
   LAYOUTS = %w[azerty qwerty].freeze
+  SHORTCUTS = { Gosu::KB_F8 => 0x77, Gosu::KB_F9 => 0x78,
+                Gosu::KB_F10 => 0x79, Gosu::KB_F11 => 0x7A,
+                Gosu::KB_F12 => 0x7B }.freeze
 
-  def initialize
-    super(WIDTH, HEIGHT, false, 16.666)
-    self.caption = "RZU Key Overlay"
+  def initialize(windowed: false)
+    @windowed = windowed
+    super(WIDTH, windowed ? HEIGHT : 276, false, 16.666)
+    self.caption = "KeyTiles"
     @font = Gosu::Font.new(26, name: "Segoe UI Semibold")
     @small = Gosu::Font.new(14, name: "Segoe UI Semibold")
     @down = {}
@@ -59,17 +72,38 @@ class KeyOverlay < Gosu::Window
     FileUtils.mkdir_p(File.dirname(@config_path))
     File.write(@config_path, JSON.pretty_generate(@config), mode: "w", encoding: "UTF-8")
     place_window
+    @settings_error = false
+  rescue SystemCallError
+    @settings_error = true
   end
 
   def update
     configure_window unless @configured
-    (1..254).each do |code|
-      pressed = (Win.GetAsyncKeyState(code) & 0x8000) != 0
+    TRACKED_KEYS.each do |code|
+      pressed = (Win.GetAsyncKeyState(code) & 0x8000) != 0 || !!@input_state&.recent?(code)
       if pressed && !@down[code]
-        handle_key(code)
+        trigger_shortcut(code) if CONFIG_KEYS.include?(code)
       end
       @down[code] = pressed
     end
+  end
+
+  def close
+    @input_state&.close
+    super
+  end
+
+  def button_down(id)
+    code = SHORTCUTS[id]
+    trigger_shortcut(code) if code
+  end
+
+  def trigger_shortcut(code)
+    @shortcut_times ||= {}
+    now = Gosu.milliseconds
+    return if now - @shortcut_times.fetch(code, -1000) < 150
+    @shortcut_times[code] = now
+    handle_key(code)
   end
 
   def handle_key(code)
@@ -86,21 +120,43 @@ class KeyOverlay < Gosu::Window
     when 0x7A
       @config["style"] = (@config["style"] + 1) % STYLES.length
       save_config
-    when 0x1B
-      close
+    when 0x7B
+      shift = @down[0x10] || Gosu.button_down?(Gosu::KB_LEFT_SHIFT) || Gosu.button_down?(Gosu::KB_RIGHT_SHIFT)
+      control = @down[0x11] || Gosu.button_down?(Gosu::KB_LEFT_CONTROL) || Gosu.button_down?(Gosu::KB_RIGHT_CONTROL)
+      close if shift && control
     else
       return
     end
   end
 
   def configure_window
-    title = "RZU Key Overlay\0".encode("UTF-16LE")
-    @hwnd = Win.FindWindowW(0, Fiddle::Pointer[title])
-    return unless @hwnd.to_i.positive?
-    exstyle = Win.GetWindowLongW(@hwnd, -20)
-    Win.SetWindowLongW(@hwnd, -20, exstyle | 0x00080000 | 0x00000020 | 0x00000080)
-    Win.SetLayeredWindowAttributes(@hwnd, 0, 245, 0x00000002)
+    title = "KeyTiles\0".encode("UTF-16LE")
+    candidate = 0
+    loop do
+      candidate = Win.FindWindowExW(0, candidate, 0, Fiddle::Pointer[title])
+      break unless candidate.to_i.positive?
+      owner = [0].pack("L")
+      Win.GetWindowThreadProcessId(candidate, Fiddle::Pointer[owner])
+      if owner.unpack1("L") == Win.GetCurrentProcessId
+        @hwnd = candidate
+        break
+      end
+    end
+    return unless @hwnd && @hwnd.to_i.positive?
+    dark = [1].pack("l")
+    Win.DwmSetWindowAttribute(@hwnd, 20, Fiddle::Pointer[dark], dark.bytesize)
+    icon_path = (File.join(__dir__, "images", "app_icon.ico") + "\0").encode("UTF-16LE")
+    @icons = [16, 32].map { |size| Win.LoadImageW(0, Fiddle::Pointer[icon_path], 1, size, size, 0x0010) }
+    @icons.each_with_index { |icon, index| Win.SendMessageW(@hwnd, 0x0080, index, icon.to_i) if icon.to_i.positive? }
+    unless @windowed
+      style = Win.GetWindowLongW(@hwnd, -16)
+      Win.SetWindowLongW(@hwnd, -16, style & ~0x00cf0000)
+      exstyle = Win.GetWindowLongW(@hwnd, -20)
+      Win.SetWindowLongW(@hwnd, -20, exstyle | 0x00080000 | 0x00000020 | 0x00000080)
+      Win.SetLayeredWindowAttributes(@hwnd, 0, 255, 0x00000001)
+    end
     @configured = true
+    @input_state = InputState.new(TRACKED_KEYS)
     place_window
   end
 
@@ -108,15 +164,20 @@ class KeyOverlay < Gosu::Window
     return unless @hwnd
     screen_w = Win.GetSystemMetrics(0)
     screen_h = Win.GetSystemMetrics(1)
+    rectangle = [0, 0, 0, 0].pack("l4")
+    Win.GetWindowRect(@hwnd, Fiddle::Pointer[rectangle])
+    left, top, right, bottom = rectangle.unpack("l4")
+    outer_width = right - left
+    outer_height = bottom - top
     margin = 24
-    x = POSITIONS[@config["position"]].include?("right") ? screen_w - WIDTH - margin : margin
-    y = POSITIONS[@config["position"]].start_with?("bottom") ? screen_h - HEIGHT - 64 : margin
-    Win.SetWindowPos(@hwnd, -1, x, y, WIDTH, HEIGHT, 0x0010 | 0x0040)
+    x = POSITIONS[@config["position"]].include?("right") ? screen_w - outer_width - margin : margin
+    y = POSITIONS[@config["position"]].start_with?("bottom") ? screen_h - outer_height - 64 : margin
+    Win.SetWindowPos(@hwnd, -1, x, y, 0, 0, 0x0001 | 0x0010 | 0x0020 | 0x0040)
   end
 
   def draw
     color, text_color = PALETTES[@config["palette"]]
-    Gosu.draw_rect(0, 0, WIDTH, HEIGHT, 0xff101418, 0)
+    Gosu.draw_rect(0, 0, WIDTH, HEIGHT, @windowed ? 0xff101418 : 0xff000000, 0)
     movement = @config["layout"].zero? ? %w[Z Q S D] : %w[W A S D]
     tiles = [
       [movement[0], movement[0].ord, 103, 14, 64, 64],
@@ -129,15 +190,21 @@ class KeyOverlay < Gosu::Window
     ]
     tiles.each do |label, code, x, y, width, height|
       active = @down[code]
-      draw_tile(x, y, width, height, active ? color : 0xff26313a,
-                active ? text_color : 0xffcbd5df, label)
+      foreground = active ? (STYLES[@config["style"]] == "solid" ? text_color : color) : 0xffcbd5df
+      draw_tile(x, y, width, height, active ? color : 0xff26313a, foreground, label)
     end
+    unless @windowed
+      @small.draw_text("Réglages non enregistrés", 12, 0, 5, 0.8, 0.8, 0xffff8282) if @settings_error
+      return
+    end
+
     help = "F8 Position · F9 ZQSD/WASD · F10 Color · F11 Style"
     help_scale = [1.0, (WIDTH - 20).fdiv(@small.text_width(help))].min
     help_width = @small.text_width(help) * help_scale
     @small.draw_text(help, (WIDTH - help_width) / 2, 284, 5, help_scale, help_scale, 0xffcbd5df)
-    @small.draw_text("KeyOverlay · by RZU Informatique", 18, 306, 5, 0.9, 0.9, 0xffcbd5df)
-    @small.draw_text("Esc Close", 106, 326, 5, 0.8, 0.8, 0xffcbd5df)
+    @small.draw_text("KeyTiles · RZU Informatique", 28, 306, 5, 0.9, 0.9, 0xffcbd5df)
+    status = @settings_error ? "Réglages non enregistrés" : "#{VERSION} · Ctrl+Maj+F12 Fermer"
+    @small.draw_text(status, 20, 326, 5, 0.8, 0.8, 0xffcbd5df)
   end
 
   def draw_tile(x, y, width, height, color, text_color, label)
@@ -145,10 +212,9 @@ class KeyOverlay < Gosu::Window
     when "outline"
       Gosu.draw_rect(x, y, width, height, color, 2)
       Gosu.draw_rect(x + 2, y + 2, width - 4, height - 4, 0xff101418, 3)
-    when "glow"
-      Gosu.draw_rect(x, y, width, height, color, 2)
-      Gosu.draw_rect(x, y, width, 3, color, 3)
-      Gosu.draw_rect(x, y + height - 3, width, 3, color, 3)
+    when "underline"
+      Gosu.draw_rect(x, y, width, height, 0xff18232e, 2)
+      Gosu.draw_rect(x, y + height - 4, width, 4, color, 3)
     else
       Gosu.draw_rect(x, y, width, height, color, 2)
     end
@@ -159,4 +225,4 @@ class KeyOverlay < Gosu::Window
   end
 end
 
-KeyOverlay.new.show if __FILE__ == $PROGRAM_NAME
+KeyOverlay.new(windowed: ARGV.include?("--windowed")).show if __FILE__ == $PROGRAM_NAME

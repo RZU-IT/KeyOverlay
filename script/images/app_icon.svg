@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="KeyTiles">
+<rect x="4" y="4" width="120" height="120" rx="24" fill="#101418"/>
+<g fill="none" stroke="#63d8b5" stroke-linejoin="round" stroke-linecap="round">
+<rect x="49" y="27" width="30" height="30" rx="1" stroke-width="3"/>
+<rect x="14" y="63" width="30" height="30" rx="1" stroke-width="3"/>
+<rect x="49" y="63" width="30" height="30" rx="1" stroke-width="3"/>
+<rect x="84" y="63" width="30" height="30" rx="1" stroke-width="3"/>
+<polyline points="58,42 70,42" stroke-width="4"/>
+<polyline points="25,78 33,78" stroke-width="4"/>
+<polyline points="60,78 68,78" stroke-width="4"/>
+<polyline points="95,78 103,78" stroke-width="4"/>
+</g></svg>
